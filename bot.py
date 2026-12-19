@@ -26,7 +26,12 @@ if not config.ADMIN_IDS:
     logging.warning("ADMIN_IDS is empty; admin commands and panel access will be unavailable.")
 
 from pyrogram import Client, idle
+from pyrogram import utils as pyrogram_utils
 from utils.auto_delete import recover_pending_deletes
+
+# Support newer Telegram channel/supergroup IDs beyond Pyrogram 2.0.106's hardcoded bounds
+pyrogram_utils.MIN_CHAT_ID = -999999999999
+pyrogram_utils.MIN_CHANNEL_ID = -100999999999999
 
 # Ensure temp directories exist
 os.makedirs("downloads", exist_ok=True)
