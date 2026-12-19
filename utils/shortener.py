@@ -56,11 +56,14 @@ async def get_shortlink(shortener_site: str, api_key: str, target_url: str) -> t
                     data = None
 
                 if data is not None:
-                    short_url = _extract_short_url(data)
-                    if short_url:
-                        return True, short_url
-                    err_msg = data.get("message") or data.get("error") or str(data)
-                    return False, f"Shortener API error: {err_msg}"
+                    if isinstance(data, dict):
+                        if resp.status < 400:
+                            short_url = _extract_short_url(data)
+                            if short_url:
+                                return True, short_url
+                        err_msg = data.get("message") or data.get("error") or str(data)
+                        return False, f"Shortener API error: {err_msg}"
+                    return False, f"Shortener API error: {str(data)[:200]}"
 
                 if resp.status < 400 and raw_text.startswith(("http://", "https://")):
                     return True, raw_text.splitlines()[0].strip()
