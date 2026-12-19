@@ -1,17 +1,32 @@
 import asyncio
 import logging
 import os
+import sys
 
 try:
     asyncio.get_event_loop()
 except RuntimeError:
     asyncio.set_event_loop(asyncio.new_event_loop())
 
-from pyrogram import Client, idle
 import config
-from utils.auto_delete import recover_pending_deletes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
+config_errors = config.get_config_errors()
+if config_errors:
+    for err in config_errors:
+        logging.error("Config error: %s", err)
+    logging.error(
+        "Set required variables in Heroku Settings -> Reveal Config Vars "
+        "(or in your local .env file — note .env is excluded from Docker builds)."
+    )
+    sys.exit(1)
+
+if not config.ADMIN_IDS:
+    logging.warning("ADMIN_IDS is empty; admin commands and panel access will be unavailable.")
+
+from pyrogram import Client, idle
+from utils.auto_delete import recover_pending_deletes
 
 # Ensure temp directories exist
 os.makedirs("downloads", exist_ok=True)
