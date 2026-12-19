@@ -21,6 +21,15 @@ def get_file_type(ext: str):
     return None
 
 
+_PHOTO_FALLBACK_MARKERS = (
+    "PHOTO_INVALID_DIMENSIONS",
+    "PHOTO_EXT_INVALID",
+    "IMAGE_PROCESS_FAILED",
+    "PHOTO_SAVE_FILE_INVALID",
+)
+_MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+
 async def _send_media(app: Client, chat_id: int, f_type: str, file_path: str, caption: str) -> Message:
     ext = os.path.splitext(file_path)[1].lower()
     safe_caption = caption[:1024]
@@ -31,9 +40,14 @@ async def _send_media(app: Client, chat_id: int, f_type: str, file_path: str, ca
     if f_type == "image":
         if ext == ".gif":
             return await app.send_animation(chat_id, animation=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
-        if ext == ".webp":
+        if ext == ".webp" or os.path.getsize(file_path) > _MAX_PHOTO_BYTES:
             return await app.send_document(chat_id, document=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
-        return await app.send_photo(chat_id, photo=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
+        try:
+            return await app.send_photo(chat_id, photo=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
+        except Exception as e:
+            if any(marker in str(e) for marker in _PHOTO_FALLBACK_MARKERS):
+                return await app.send_document(chat_id, document=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
+            raise
     return await app.send_document(chat_id, document=file_path, caption=safe_caption, parse_mode=ParseMode.DISABLED)
 
 
@@ -55,11 +69,14 @@ async def scan_and_upload(app: Client, message: Message, directory: str) -> tupl
 
             total_found += 1
             if os.path.getsize(file_path) == 0:
-                await app.send_message(
-                    message.chat.id,
-                    f"⚠️ Skipped empty file (0 bytes): {file}",
-                    parse_mode=ParseMode.DISABLED,
-                )
+                try:
+                    await app.send_message(
+                        message.chat.id,
+                        f"⚠️ Skipped empty file (0 bytes): {file}",
+                        parse_mode=ParseMode.DISABLED,
+                    )
+                except Exception:
+                    pass
                 continue
 
             status_msg = None
@@ -77,19 +94,26 @@ async def scan_and_upload(app: Client, message: Message, directory: str) -> tupl
 
                 if sent and sent.id:
                     sent_message_ids.append(sent.id)
-
-                await status_msg.delete()
                 uploaded += 1
+
+                if status_msg:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
             except Exception as e:
                 if status_msg:
                     try:
                         await status_msg.delete()
                     except Exception:
                         pass
-                await app.send_message(
-                    message.chat.id,
-                    f"❌ Failed to upload {file}: {str(e)[:3000]}",
-                    parse_mode=ParseMode.DISABLED,
-                )
+                try:
+                    await app.send_message(
+                        message.chat.id,
+                        f"❌ Failed to upload {file}: {str(e)[:3000]}",
+                        parse_mode=ParseMode.DISABLED,
+                    )
+                except Exception:
+                    pass
 
     return total_found, uploaded, sent_message_ids
