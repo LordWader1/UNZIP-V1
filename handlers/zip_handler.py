@@ -159,18 +159,29 @@ async def _handle_auto_delete_on_error(client: Client, chat_id: int, sent_messag
         )
 
 
+def _safe_code(text: str) -> str:
+    return text.replace("`", "'")
+
+
+async def _safe_answer(callback: CallbackQuery, text: str | None = None, show_alert: bool = False):
+    try:
+        await callback.answer(text, show_alert=show_alert)
+    except Exception:
+        pass
+
+
 def _format_split_queue_text(session: dict) -> str:
     parts = session["parts"]
     sorted_nums = sorted(parts.keys())
     total_size = sum(parts[n]["file_size"] for n in sorted_nums)
     lines = [
         "📦 **Split Archive Queue**",
-        f"**Archive:** `{session['base_name']}`",
+        f"**Archive:** `{_safe_code(session['base_name'])}`",
         f"**Parts Received ({len(sorted_nums)}):**",
     ]
     for num in sorted_nums[:15]:
         p = parts[num]
-        lines.append(f"• `{p['file_name']}` ({format_bytes(p['file_size'])})")
+        lines.append(f"• `{_safe_code(p['file_name'])}` ({format_bytes(p['file_size'])})")
     if len(sorted_nums) > 15:
         lines.append(f"• ...and {len(sorted_nums) - 15} more")
 
@@ -213,6 +224,8 @@ def _validate_split_sequence(session: dict) -> str | None:
 
 @Client.on_message(filters.document & filters.private)
 async def handle_zip(client: Client, message: Message):
+    if not message.from_user:
+        return
     file_name = message.document.file_name or ""
     user_id = message.from_user.id
 
@@ -331,6 +344,7 @@ async def handle_zip(client: Client, message: Message):
 
         await status_msg.edit("🗜 Extracting archive. This may take a moment...")
         await extract_zip(zip_path, extract_path)
+        clean_up(zip_path)
 
         await status_msg.edit("📤 Scanning and uploading media files...")
         total_found, uploaded, sent_message_ids = await scan_and_upload(client, message, extract_path)
@@ -404,7 +418,7 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
 
         SPLIT_SESSIONS.pop(user_id, None)
 
-    await callback.answer("Starting split archive extraction...")
+    await _safe_answer(callback, "Starting split archive extraction...")
     status_msg = callback.message
     parts = session["parts"]
     sorted_nums = sorted(parts.keys())
@@ -435,8 +449,11 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
 
             safe_part_name = os.path.basename(p_info["file_name"].replace("\\", "/"))
             if session["kind"] == "z_split":
+                safe_base = os.path.basename(session["base_name"].replace("\\", "/"))
+                if safe_base in ("", ".", ".."):
+                    safe_base = "archive"
                 _, ext = os.path.splitext(safe_part_name)
-                safe_part_name = f"{session['base_name']}{ext.lower()}"
+                safe_part_name = f"{safe_base}{ext.lower()}"
             dest_path = os.path.join(parts_dir, safe_part_name)
             await status_msg.edit(
                 f"⬇️ Downloading part {idx}/{total_parts}: {safe_part_name}...",
@@ -465,6 +482,7 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
 
         await status_msg.edit("🧩 Merging and extracting split archive. This may take a moment...")
         await extract_split_archive(session["kind"], downloaded_paths, extract_path, merged_zip_path)
+        clean_up(parts_dir)
 
         await status_msg.edit("📤 Scanning and uploading media files...")
         total_found, uploaded, sent_message_ids = await scan_and_upload(client, status_msg, extract_path)
