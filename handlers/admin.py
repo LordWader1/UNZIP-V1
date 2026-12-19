@@ -1,5 +1,7 @@
 import asyncio
+from urllib.parse import urlparse
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.types import CallbackQuery, Message
 import config
@@ -196,12 +198,11 @@ async def _render_antibypass_text(settings: dict) -> str:
 
 
 async def _run_broadcast(client: Client, status_msg: Message, source_message: Message | None = None, text_msg: str | None = None):
-    users = database.users_col.find({})
+    user_ids = [doc["_id"] async for doc in database.users_col.find({}, {"_id": 1})]
     success = 0
     failed = 0
 
-    async for user in users:
-        uid = user["_id"]
+    for uid in user_ids:
         try:
             if source_message is not None:
                 await source_message.copy(uid)
@@ -221,16 +222,29 @@ async def _run_broadcast(client: Client, status_msg: Message, source_message: Me
         except Exception:
             failed += 1
 
-    await status_msg.edit_text(
-        f"✅ **Broadcast Completed!**\n\nSent: {success}\nFailed: {failed}"
-    )
+    try:
+        await status_msg.edit_text(
+            f"✅ **Broadcast Completed!**\n\nSent: {success}\nFailed: {failed}"
+        )
+    except Exception:
+        pass
+
+
+def _is_valid_http_url(url: str) -> bool:
+    if not url or any(ch.isspace() for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
 # ---------------- Commands ---------------- #
 
 @Client.on_message(filters.command("admin") & filters.private)
 async def admin_panel(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return await message.reply("⛔️ Unauthorized access.")
     ADMIN_STATES.pop(message.from_user.id, None)
     await message.reply(await _render_admin_home_text(), reply_markup=admin_menu())
@@ -238,7 +252,7 @@ async def admin_panel(client: Client, message: Message):
 
 @Client.on_message(filters.command("addpremium") & filters.private)
 async def add_premium(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return
     try:
         args = message.text.split()
@@ -256,7 +270,7 @@ async def add_premium(client: Client, message: Message):
 
 @Client.on_message(filters.command("removepremium") & filters.private)
 async def remove_premium_cmd(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return
     try:
         args = message.text.split()
@@ -269,7 +283,7 @@ async def remove_premium_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.command("ban") & filters.private)
 async def ban_user_cmd(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return
     try:
         parts = message.text.split(None, 2)
@@ -278,14 +292,17 @@ async def ban_user_cmd(client: Client, message: Message):
             return await message.reply("❌ Cannot ban an administrator.")
         reason = parts[2] if len(parts) > 2 else "Banned by administrator"
         await database.ban_user(target_id, reason)
-        await message.reply(f"🚫 User `{target_id}` has been banned.\nReason: {reason}")
+        await message.reply(
+            f"🚫 User {target_id} has been banned.\nReason: {reason}",
+            parse_mode=ParseMode.DISABLED,
+        )
     except Exception:
         await message.reply("Usage: `/ban <user_id> [reason]`")
 
 
 @Client.on_message(filters.command("unban") & filters.private)
 async def unban_user_cmd(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return
     try:
         args = message.text.split()
@@ -298,7 +315,7 @@ async def unban_user_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.command("broadcast") & filters.private)
 async def broadcast_msg(client: Client, message: Message):
-    if not is_admin(message.from_user.id):
+    if not message.from_user or not is_admin(message.from_user.id):
         return
 
     if message.reply_to_message:
@@ -1019,9 +1036,15 @@ async def admin_short_test_cb(client: Client, callback: CallbackQuery):
     test_url = f"https://t.me/{me.username}?start=test"
     ok, result = await get_shortlink(site, api_key, test_url)
     if ok:
-        await callback.message.reply(f"✅ **Shortener Test Passed!**\n\nGenerated URL:\n{result}")
+        await callback.message.reply(
+            f"✅ Shortener Test Passed!\n\nGenerated URL:\n{result}",
+            parse_mode=ParseMode.DISABLED,
+        )
     else:
-        await callback.message.reply(f"❌ **Shortener Test Failed:**\n`{result}`")
+        await callback.message.reply(
+            f"❌ Shortener Test Failed:\n{str(result)[:3500]}",
+            parse_mode=ParseMode.DISABLED,
+        )
 
 
 # ---------------- Anti-Bypass & Ban Controls ---------------- #
@@ -1210,7 +1233,7 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
         )
 
     if state == "fsub_link":
-        if not (text.startswith("https://t.me/") or text.startswith("http://t.me/")):
+        if not (text.startswith("https://t.me/") or text.startswith("http://t.me/")) or not _is_valid_http_url(text) or not urlparse(text).path.strip("/"):
             return await message.reply(
                 "❌ Please send a valid Telegram link starting with `https://t.me/`.",
                 reply_markup=admin_cancel_menu("admin_fsub"),
@@ -1345,7 +1368,7 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
         )
 
     if state == "short_tutorial":
-        if not text.startswith(("https://", "http://")):
+        if not _is_valid_http_url(text):
             return await message.reply(
                 "❌ Please send a valid URL starting with `https://` or `http://`.",
                 reply_markup=admin_cancel_menu("admin_shortener"),
@@ -1398,8 +1421,9 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
         await database.ban_user(target_id, reason)
         settings = await database.get_settings()
         return await message.reply(
-            f"🚫 User `{target_id}` banned.\n**Reason:** {reason}\n\n" + await _render_antibypass_text(settings),
+            f"🚫 User {target_id} banned.\nReason: {reason}",
             reply_markup=admin_antibypass_menu(settings),
+            parse_mode=ParseMode.DISABLED,
         )
 
     if state == "unban_user":
