@@ -66,7 +66,8 @@ def extract_split_sync(
         seven_zip = _find_7z_binary()
         if seven_zip:
             res = subprocess.run(
-                [seven_zip, "x", merged_zip_path, f"-o{extract_to}", "-y"],
+                [seven_zip, "x", merged_zip_path, f"-o{extract_to}", "-p", "-y"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
             )
@@ -88,7 +89,8 @@ def extract_split_sync(
                 "Please split using `.zip.001`, `.zip.002` format or install `p7zip` on your host."
             )
         res = subprocess.run(
-            [seven_zip, "x", main_zip, f"-o{extract_to}", "-y"],
+            [seven_zip, "x", main_zip, f"-o{extract_to}", "-p", "-y"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
         )
