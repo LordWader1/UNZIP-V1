@@ -24,9 +24,9 @@ def _normalize_username(val: str) -> str:
 
 
 API_ID = _get_int("API_ID", 0)
-API_HASH = os.environ.get("API_HASH", "")
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
-MONGO_URI = os.environ.get("MONGO_URI", "")
+API_HASH = os.environ.get("API_HASH", "").strip()
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+MONGO_URI = os.environ.get("MONGO_URI", "").strip()
 DATABASE_NAME = os.environ.get("DATABASE_NAME", "zipextractor")
 
 # Owner & Official Channel Details
@@ -74,3 +74,19 @@ VERIFY_TUTORIAL_URL = os.environ.get("VERIFY_TUTORIAL_URL", "").strip() or None
 ANTI_BYPASS_ENABLED = _get_bool("ANTI_BYPASS_ENABLED", True)
 MIN_VERIFY_SECONDS = _get_int("MIN_VERIFY_SECONDS", 25)
 MAX_BYPASS_STRIKES = _get_int("MAX_BYPASS_STRIKES", 5)
+
+
+def get_config_errors() -> list[str]:
+    """Return human-readable validation errors for required startup settings."""
+    errors = []
+    if API_ID <= 0:
+        errors.append("API_ID is missing or invalid (must be a positive integer).")
+    if not API_HASH:
+        errors.append("API_HASH is missing.")
+    if not BOT_TOKEN:
+        errors.append("BOT_TOKEN is missing.")
+    if not MONGO_URI:
+        errors.append("MONGO_URI is missing.")
+    elif not MONGO_URI.startswith(("mongodb://", "mongodb+srv://")):
+        errors.append("MONGO_URI must start with 'mongodb://' or 'mongodb+srv://'.")
+    return errors
