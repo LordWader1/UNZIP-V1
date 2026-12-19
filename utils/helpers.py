@@ -52,20 +52,22 @@ def parse_duration(text: str) -> int | None:
     if not match:
         return None
 
-    value = float(match.group(1))
-    unit = match.group(2) or "s"
-    if unit.startswith("s"):
-        multiplier = 1
-    elif unit.startswith("m"):
-        multiplier = 60
-    elif unit.startswith("h"):
-        multiplier = 3600
-    elif unit.startswith("d"):
-        multiplier = 86400
-    else:
-        multiplier = 1
-
-    total = int(round(value * multiplier))
+    try:
+        value = float(match.group(1))
+        unit = match.group(2) or "s"
+        if unit.startswith("s"):
+            multiplier = 1
+        elif unit.startswith("m"):
+            multiplier = 60
+        elif unit.startswith("h"):
+            multiplier = 3600
+        elif unit.startswith("d"):
+            multiplier = 86400
+        else:
+            multiplier = 1
+        total = int(round(value * multiplier))
+    except (OverflowError, ValueError):
+        return None
     return max(0, total)
 
 
