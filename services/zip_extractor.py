@@ -60,6 +60,11 @@ def extract_split_sync(
 
     if split_kind == "numeric_split":
         merge_parts_sync(part_paths, merged_zip_path)
+        for part in part_paths:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
         if zipfile.is_zipfile(merged_zip_path):
             return extract_sync(merged_zip_path, extract_to)
 
