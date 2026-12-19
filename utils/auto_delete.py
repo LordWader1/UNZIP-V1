@@ -8,7 +8,7 @@ import database
 from utils.helpers import format_duration
 
 logger = logging.getLogger(__name__)
-_active_tasks: set = set()
+_active_tasks: dict = {}
 
 
 async def _delete_messages_chunked(client: Client, chat_id: int, message_ids: list[int]):
@@ -53,7 +53,7 @@ async def _delete_after_delay(
             except Exception:
                 pass
     finally:
-        _active_tasks.discard(doc_id)
+        _active_tasks.pop(doc_id, None)
         try:
             await database.remove_pending_delete(doc_id)
         except Exception as e:
@@ -78,8 +78,7 @@ async def schedule_auto_delete(
         delete_at=delete_at,
         delay_seconds=delay_seconds,
     )
-    _active_tasks.add(doc_id)
-    asyncio.create_task(
+    task = asyncio.create_task(
         _delete_after_delay(
             client=client,
             doc_id=doc_id,
@@ -90,6 +89,7 @@ async def schedule_auto_delete(
             configured_delay=delay_seconds,
         )
     )
+    _active_tasks[doc_id] = task
 
 
 async def recover_pending_deletes(client: Client):
@@ -107,8 +107,7 @@ async def recover_pending_deletes(client: Client):
             continue
         delete_at = database._as_utc(doc["delete_at"])
         remaining = max(0.0, (delete_at - now_utc).total_seconds())
-        _active_tasks.add(doc_id)
-        asyncio.create_task(
+        task = asyncio.create_task(
             _delete_after_delay(
                 client=client,
                 doc_id=doc_id,
@@ -119,5 +118,6 @@ async def recover_pending_deletes(client: Client):
                 configured_delay=doc.get("delay_seconds", int(remaining)),
             )
         )
+        _active_tasks[doc_id] = task
     if docs:
         logger.info("Recovered %d pending auto-delete job(s).", len(docs))
