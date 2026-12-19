@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.errors import MessageNotModified
 from pyrogram.types import CallbackQuery, Message
 import config
@@ -309,12 +310,14 @@ async def handle_zip(client: Client, message: Message):
 
     try:
         start_time = time.time()
-        await client.download_media(
+        downloaded = await client.download_media(
             message,
             file_name=zip_path,
             progress=progress_for_pyrogram,
             progress_args=("⬇️ Downloading...", status_msg, start_time),
         )
+        if not downloaded or not os.path.exists(zip_path):
+            raise RuntimeError("Failed to download the ZIP file from Telegram.")
 
         # Schedule auto-delete for user's input ZIP message after download finishes
         dl_settings = await database.get_settings()
@@ -335,7 +338,10 @@ async def handle_zip(client: Client, message: Message):
 
     except Exception as e:
         try:
-            await status_msg.edit(f"❌ An error occurred during processing:\n`{str(e)}`")
+            await status_msg.edit(
+                f"❌ An error occurred during processing:\n{str(e)[:3500]}",
+                parse_mode=ParseMode.DISABLED,
+            )
         except Exception:
             pass
         await _handle_auto_delete_on_error(client, message.chat.id, sent_message_ids)
@@ -412,9 +418,13 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
 
     try:
         msg_ids = [parts[n]["msg_id"] for n in sorted_nums]
-        part_messages = await client.get_messages(session["chat_id"], msg_ids)
-        if not isinstance(part_messages, list):
-            part_messages = [part_messages]
+        part_messages = []
+        for i in range(0, len(msg_ids), 200):
+            batch = await client.get_messages(session["chat_id"], msg_ids[i : i + 200])
+            if isinstance(batch, list):
+                part_messages.extend(batch)
+            else:
+                part_messages.append(batch)
 
         downloaded_paths: list[str] = []
         total_parts = len(sorted_nums)
@@ -424,15 +434,23 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
                 raise ValueError(f"Could not access `{p_info['file_name']}` (message may have been deleted).")
 
             safe_part_name = os.path.basename(p_info["file_name"].replace("\\", "/"))
+            if session["kind"] == "z_split":
+                _, ext = os.path.splitext(safe_part_name)
+                safe_part_name = f"{session['base_name']}{ext.lower()}"
             dest_path = os.path.join(parts_dir, safe_part_name)
-            await status_msg.edit(f"⬇️ Downloading part {idx}/{total_parts}: `{safe_part_name}`...")
+            await status_msg.edit(
+                f"⬇️ Downloading part {idx}/{total_parts}: {safe_part_name}...",
+                parse_mode=ParseMode.DISABLED,
+            )
             start_time = time.time()
-            await client.download_media(
+            downloaded = await client.download_media(
                 part_msg,
                 file_name=dest_path,
                 progress=progress_for_pyrogram,
                 progress_args=(f"⬇️ Downloading part {idx}/{total_parts}...", status_msg, start_time),
             )
+            if not downloaded or not os.path.exists(dest_path):
+                raise RuntimeError(f"Failed to download split part {safe_part_name} from Telegram.")
             downloaded_paths.append(dest_path)
 
         # Schedule auto-delete for user's uploaded split part messages after download finishes
@@ -454,7 +472,10 @@ async def split_extract_callback(client: Client, callback: CallbackQuery):
 
     except Exception as e:
         try:
-            await status_msg.edit(f"❌ An error occurred during split extraction:\n`{str(e)}`")
+            await status_msg.edit(
+                f"❌ An error occurred during split extraction:\n{str(e)[:3500]}",
+                parse_mode=ParseMode.DISABLED,
+            )
         except Exception:
             pass
         await _handle_auto_delete_on_error(client, session["chat_id"], sent_message_ids)
