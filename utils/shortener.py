@@ -43,10 +43,20 @@ def _extract_short_url(data) -> str | None:
     return None
 
 
+def _is_valid_http_url(url: str | None) -> bool:
+    if not url or any(ch.isspace() for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
 async def get_shortlink(shortener_site: str, api_key: str, target_url: str) -> tuple[bool, str]:
-    api_url = build_shortener_api_url(shortener_site, api_key, target_url)
     timeout = aiohttp.ClientTimeout(total=15)
     try:
+        api_url = build_shortener_api_url(shortener_site, api_key, target_url)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(api_url) as resp:
                 raw_text = (await resp.text()).strip()
@@ -134,15 +144,24 @@ async def send_verification_prompt(
     user_id: int | None = None,
     force_new: bool = False,
 ):
-    target_user_id = user_id if user_id is not None else message.from_user.id
+    if user_id is not None:
+        target_user_id = user_id
+    elif message.from_user:
+        target_user_id = message.from_user.id
+    else:
+        return
     duration = format_duration(settings.get("verify_duration_seconds", 43200))
     ok, result = await create_verification_link(client, target_user_id, settings, force_new=force_new)
-    if not ok:
+    if not ok or not _is_valid_http_url(result):
         logger.error("Failed to create verification link for user %s: %s", target_user_id, result)
         return await message.reply(
             "⚠️ Could not generate a verification link right now. Please try again shortly or contact "
             f"{config.OWNER_USERNAME}."
         )
+
+    tutorial_url = settings.get("verify_tutorial_url")
+    if not _is_valid_http_url(tutorial_url):
+        tutorial_url = None
 
     text = (
         "🔐 **Access Token Verification Required**\n\n"
@@ -152,16 +171,23 @@ async def send_verification_prompt(
         "3️⃣ You'll be redirected back to the bot with full access\n\n"
         f"💎 Or contact {config.OWNER_USERNAME} for Premium to skip verification ads."
     )
-    await message.reply(
-        text,
-        reply_markup=verify_keyboard(result, settings.get("verify_tutorial_url")),
-    )
+    try:
+        await message.reply(
+            text,
+            reply_markup=verify_keyboard(result, tutorial_url),
+        )
+    except Exception as e:
+        if tutorial_url:
+            logger.warning("Retrying verification prompt without tutorial button: %s", e)
+            await message.reply(text, reply_markup=verify_keyboard(result, None))
+        else:
+            raise
 
 
 async def send_bypass_warning_with_new_link(client: Client, message: Message, settings: dict, user_id: int):
     duration = format_duration(settings.get("verify_duration_seconds", 43200))
     ok, result = await create_verification_link(client, user_id, settings, force_new=True)
-    if not ok:
+    if not ok or not _is_valid_http_url(result):
         logger.error("Failed to regenerate verification link after bypass warn for %s: %s", user_id, result)
         return await message.reply(
             "⚠️ **Bypass Detected!**\n\n"
@@ -169,15 +195,26 @@ async def send_bypass_warning_with_new_link(client: Client, message: Message, se
             f"{config.OWNER_USERNAME}."
         )
 
+    tutorial_url = settings.get("verify_tutorial_url")
+    if not _is_valid_http_url(tutorial_url):
+        tutorial_url = None
+
     text = (
         "⚠️ **Bypass Detected — Verification Rejected!**\n\n"
         "Please open the shortlink normally and complete the verification steps without using any bypass bots or tools.\n\n"
         f"A **new verification link** has been generated below for **{duration}** access:"
     )
-    await message.reply(
-        text,
-        reply_markup=verify_keyboard(result, settings.get("verify_tutorial_url")),
-    )
+    try:
+        await message.reply(
+            text,
+            reply_markup=verify_keyboard(result, tutorial_url),
+        )
+    except Exception as e:
+        if tutorial_url:
+            logger.warning("Retrying bypass warning without tutorial button: %s", e)
+            await message.reply(text, reply_markup=verify_keyboard(result, None))
+        else:
+            raise
 
 
 async def notify_admins_of_ban(client: Client, banned_user_id: int, username: str | None = None):
