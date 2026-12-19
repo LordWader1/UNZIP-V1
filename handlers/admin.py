@@ -246,8 +246,8 @@ async def add_premium(client: Client, message: Message):
         settings = await database.get_settings()
         default_days = settings.get("premium_default_days", config.PREMIUM_DEFAULT_DAYS)
         days = int(args[2]) if len(args) > 2 else default_days
-        if days <= 0:
-            return await message.reply("❌ Days must be greater than 0.")
+        if days <= 0 or days > 36500:
+            return await message.reply("❌ Days must be between 1 and 36500.")
         await database.make_premium(user_id, days)
         await message.reply(f"✅ User `{user_id}` has been granted premium for {days} days.")
     except Exception:
@@ -305,10 +305,12 @@ async def broadcast_msg(client: Client, message: Message):
         status = await message.reply("📢 Broadcasting replied message...")
         return await _run_broadcast(client, status, source_message=message.reply_to_message)
 
-    if len(message.command) < 2:
+    raw_text = message.text or message.caption or ""
+    parts = raw_text.split(None, 1)
+    if len(parts) < 2:
         return await message.reply("Usage: `/broadcast <your message>` or reply to any message with `/broadcast`")
 
-    b_msg = message.text.split(None, 1)[1]
+    b_msg = parts[1]
     status = await message.reply("📢 Broadcasting message...")
     await _run_broadcast(client, status, text_msg=b_msg)
 
@@ -1141,7 +1143,8 @@ async def handle_admin_state_input(client: Client, message: Message):
 
 async def _process_admin_state(client: Client, message: Message, user_id: int, state: str):
     text = (message.text or "").strip()
-    if text.lower() == "/cancel":
+    raw_input = (message.text or message.caption or "").strip()
+    if raw_input.lower() == "/cancel":
         ADMIN_STATES.pop(user_id, None)
         return await message.reply("❌ Action cancelled.", reply_markup=admin_menu())
 
@@ -1248,7 +1251,7 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
 
     if state == "cd_time_custom":
         seconds = parse_duration(text)
-        if seconds is None or seconds < 0:
+        if seconds is None or seconds < 0 or seconds > 315360000:
             return await message.reply(
                 "❌ Invalid duration. Send `0` to disable, or e.g. `30s`, `2m`, `1h`.",
                 reply_markup=admin_cancel_menu("admin_cooldown_menu"),
@@ -1260,11 +1263,11 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
     if state == "prem_days_custom":
         try:
             days = int(text)
-            if days <= 0:
+            if not (1 <= days <= 36500):
                 raise ValueError
         except ValueError:
             return await message.reply(
-                "❌ Please enter a positive integer number of days (e.g. `30`).",
+                "❌ Please enter a positive integer number of days between `1` and `36500` (e.g. `30`).",
                 reply_markup=admin_cancel_menu("admin_time_limits"),
             )
         ADMIN_STATES.pop(user_id, None)
@@ -1277,7 +1280,7 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
             target_id = int(parts[0])
             settings = await database.get_settings()
             days = int(parts[1]) if len(parts) > 1 else settings.get("premium_default_days", config.PREMIUM_DEFAULT_DAYS)
-            if days <= 0:
+            if not (1 <= days <= 36500):
                 raise ValueError
         except (ValueError, IndexError):
             return await message.reply(
@@ -1328,7 +1331,7 @@ async def _process_admin_state(client: Client, message: Message, user_id: int, s
 
     if state == "short_dur_custom":
         seconds = parse_duration(text)
-        if seconds is None or seconds < 60:
+        if seconds is None or seconds < 60 or seconds > 315360000:
             return await message.reply(
                 "❌ Invalid duration. Send at least `1m` (e.g. `6h`, `12h`, `24h`, or `43200`).",
                 reply_markup=admin_cancel_menu("admin_short_duration"),
