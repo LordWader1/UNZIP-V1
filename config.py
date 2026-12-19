@@ -11,11 +11,18 @@ def _get_bool(key: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
+_CONFIG_ERRORS: list[str] = []
+
+
 def _get_int(key: str, default: int) -> int:
     val = os.environ.get(key)
     if val is None or val.strip() == "":
         return default
-    return int(val)
+    try:
+        return int(val.strip())
+    except ValueError:
+        _CONFIG_ERRORS.append(f"{key} must be an integer (got {val!r}).")
+        return default
 
 
 def _normalize_username(val: str) -> str:
@@ -32,8 +39,8 @@ DATABASE_NAME = os.environ.get("DATABASE_NAME", "zipextractor")
 # Owner & Official Channel Details
 OWNER_USERNAME = _normalize_username(os.environ.get("OWNER_USERNAME", "@Im_MrDoom"))
 CHANNEL_USERNAME = _normalize_username(os.environ.get("CHANNEL_USERNAME", "@Doom_bots"))
-OWNER_URL = f"https://t.me/{OWNER_USERNAME.lstrip('@')}"
-CHANNEL_URL = f"https://t.me/{CHANNEL_USERNAME.lstrip('@')}"
+OWNER_URL = f"https://t.me/{OWNER_USERNAME.lstrip('@')}" if OWNER_USERNAME else ""
+CHANNEL_URL = f"https://t.me/{CHANNEL_USERNAME.lstrip('@')}" if CHANNEL_USERNAME else ""
 
 # Comma-separated admin IDs
 ADMIN_IDS = [int(x.strip()) for x in os.environ.get("ADMIN_IDS", "").split(",") if x.strip().isdigit()]
@@ -78,8 +85,8 @@ MAX_BYPASS_STRIKES = _get_int("MAX_BYPASS_STRIKES", 5)
 
 def get_config_errors() -> list[str]:
     """Return human-readable validation errors for required startup settings."""
-    errors = []
-    if API_ID <= 0:
+    errors = list(_CONFIG_ERRORS)
+    if API_ID <= 0 and not any(e.startswith("API_ID ") for e in errors):
         errors.append("API_ID is missing or invalid (must be a positive integer).")
     if not API_HASH:
         errors.append("API_HASH is missing.")
@@ -89,4 +96,9 @@ def get_config_errors() -> list[str]:
         errors.append("MONGO_URI is missing.")
     elif not MONGO_URI.startswith(("mongodb://", "mongodb+srv://")):
         errors.append("MONGO_URI must start with 'mongodb://' or 'mongodb+srv://'.")
+    try:
+        import pytz
+        pytz.timezone(TIMEZONE)
+    except Exception:
+        errors.append(f"TIMEZONE is invalid: {TIMEZONE!r}.")
     return errors
